@@ -4,10 +4,10 @@ FPGA 82574L-compatible Gigabit NIC for the HVS "PCI+-OPT01 REV_F" board (Kintex-
 
 A home-made PCIe Gigabit Ethernet card on this Kintex-7 XC7K70T board. It presents itself as an Intel 82574L,
 so the stock drivers work: Windows (`e1i68x64`, with Memory Integrity / HVCI on) and Linux (`e1000e`).
-The full specification (Japanese) is in [`docs/spec.html`](docs/spec.html).
+The full specification (Japanese): **https://gyokuo1007.github.io/OPT01-revF-NIC/spec.html** (source: [`docs/spec.html`](docs/spec.html)).
 
 HVS の「PCI+-OPT01 REV_F」基板(Kintex-7 XC7K70T)で作った PCIe ギガビット Ethernet カードです。Intel 82574L として見えるので、
-Windows・Linux とも標準ドライバで動きます。詳しい仕様は [`docs/spec.html`](docs/spec.html)(日本語)にあります。
+Windows・Linux とも標準ドライバで動きます。詳しい仕様は **https://gyokuo1007.github.io/OPT01-revF-NIC/spec.html** で読めます(元のファイルは [`docs/spec.html`](docs/spec.html))。
 
 ## 特徴
 - PCIe Gen2 x4(Xilinx 7 Series Integrated Block)、DMA は読み出し・書き込みの 2 チャンネル
