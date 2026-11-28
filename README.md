@@ -56,6 +56,11 @@ Vivado 2020.2(xc7k70tfbg676-2)で確認しています。
   そのスクリプトは入れていません。
 - `ethtool -S` の統計はほぼ 0 です(82574L の統計レジスタの多くは未実装)。割り込みの間引き(ITR)もありません。
 
+## 謝辞
+- PCIe まわりの土台に [regymm/pcie_7x](https://github.com/regymm/pcie_7x) を使っています。
+- 回路・スクリプト・仕様書の作成とデバッグには Claude Code(Anthropic)を使いました。
+  Developed with the help of Claude Code (Anthropic).
+
 ## ライセンス
 このリポジトリの自作部分は CERN-OHL-P-2.0 です([LICENSE](LICENSE))。
 `third_party/pcie_7x` は regymm/pcie_7x のライセンス(CERN-OHL-P-2.0)に従います。
