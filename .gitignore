@@ -1,0 +1,13 @@
+# Vivado output
+build/
+.Xil/
+*.jou
+*.log
+*.str
+vivado_pid*.zip
+
+# external sources (see README)
+third_party/pcie_7x/
+
+# Xilinx IP example files (regenerate, see README)
+rtl/xip/
