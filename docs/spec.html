@@ -1,4 +1,4 @@
-<title>FPGA NIC 仕様書 s80</title>
+<title>OPT01-revF-NIC 仕様書</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -100,14 +100,14 @@ pre.cmd { margin: 6px 0 10px; padding: 10px 12px; background: var(--paper); bord
 
 <div class="wrap">
 <header>
-  <div class="eyebrow">Kintex-7 XC7K70T · PCIe Gen2 x4 · 版 s80 · 2026-11-28</div>
+  <div class="eyebrow">HVS PCI+-OPT01 REV_F · Kintex-7 XC7K70T · PCIe Gen2 x4</div>
   <h1>FPGA で作った Ethernet カード 仕様書</h1>
   <p class="lead">Windows や Linux からは Intel 82574L(Gigabit CT Desktop Adapter)に見える自作の NIC です。PCIe Gen2 x4 で PC とつながり、SFP の銅線モジュール経由でルータにつながります。カードの中には小さな局もいて、UDP(エコー、状態の読み出し、LAN ケーブル診断)に答えるほか、ブラウザで <code>http://192.168.2.250</code> を開くと温度・通信量のグラフや統計のページを返します。この資料では、何がどこで動いているか、データがどう流れるかをまとめます。</p>
   <nav class="toc" aria-label="目次">
     <a href="#spec">主な仕様</a><a href="#arch">全体構成</a><a href="#pc">OS から見た姿</a><a href="#pcie">PCIe</a>
     <a href="#dma">DMA</a><a href="#tx">送信の流れ</a><a href="#rx">受信の流れ</a><a href="#offload">オフロード</a>
     <a href="#svc">カード内サービス局</a><a href="#web">ウェブページ</a><a href="#mon">監視と記録</a><a href="#clock">クロック</a><a href="#link">SFP とリンク</a><a href="#boot">起動</a>
-    <a href="#debug">デバッグ機能</a><a href="#perf">性能</a><a href="#files">ファイル</a><a href="#limits">制限と未確認</a><a href="#history">主な不具合の経緯</a>
+    <a href="#debug">デバッグ機能</a><a href="#perf">性能</a><a href="#files">ファイル</a><a href="#limits">制限と未確認</a><a href="#history">設計上の注意</a>
   </nav>
 </header>
 
@@ -115,19 +115,19 @@ pre.cmd { margin: 6px 0 10px; padding: 10px 12px; background: var(--paper); bord
   <h2><span class="no">1</span>主な仕様</h2>
   <div class="tbl"><table>
     <tbody>
-      <tr><td class="k">FPGA</td><td>Xilinx Kintex-7 XC7K70T。使用量(s80 の配置後)は LUT 28,781 / 41,000(70%)、FF 41,135 / 82,000(50%)、ブロック RAM 64.5 / 135(48%)。DDR2 コントローラ(MIG)が LUT 約 1 万個を使う。デバッグ用の VIO などを含む</td></tr>
+      <tr><td class="k">FPGA</td><td>Xilinx Kintex-7 XC7K70T。使用量(配置後)は LUT 28,781 / 41,000(70%)、FF 41,135 / 82,000(50%)、ブロック RAM 64.5 / 135(48%)。DDR2 コントローラ(MIG)が LUT 約 1 万個を使う。デバッグ用の VIO などを含む</td></tr>
       <tr><td class="k">PC との接続</td><td>PCIe Gen2(5.0 GT/s)x4。Xilinx 7 Series Integrated Block for PCI Express(IP 名 <code>pcie_x4</code>、64 ビット / 250 MHz)。最大ペイロード 256 バイト。ASPM は止めている</td></tr>
       <tr><td class="k">見せかけの型</td><td>Intel 82574L:<code>VEN_8086 DEV_10D3 SUBSYS 8086:A01F REV 00</code>、クラス 02-00-00</td></tr>
-      <tr><td class="k">ドライバ</td><td>Windows 標準 <code>net1ic64.inf</code> / <code>e1i68x64.sys</code> 12.19.1.32(メモリ整合性 HVCI 有効のまま動作)。Linux は標準の <code>e1000e</code>(Ubuntu で確認、s80 から)</td></tr>
+      <tr><td class="k">ドライバ</td><td>Windows 標準 <code>net1ic64.inf</code> / <code>e1i68x64.sys</code> 12.19.1.32(メモリ整合性 HVCI 有効のまま動作)。Linux は標準の <code>e1000e</code>(Ubuntu で確認)</td></tr>
       <tr><td class="k">MAC アドレス</td><td><code>02:48:56:53:00:01</code>(ローカル管理アドレス)</td></tr>
       <tr><td class="k">ネットワーク側</td><td>SFP ケージ 2 個(上段・下段)。どちらに挿しても使え、リンクのある方へ自動で切り替わる。銅線 SFP モジュール(PHY: Marvell 88E1111)→ 1000BASE-T。FPGA とモジュールの間は 1000BASE-X(1.25 Gb/s)。速度は 1000 Mbit/s 固定(相手が 10 / 100 Mbit/s だけの機器だとつながらない)</td></tr>
-      <tr><td class="k">割り込み</td><td>MSI 1 本(MSI-X はなく、Linux は MSI に切り替えて動く)。82574 の自動マスク(IAME / IAM)あり(s80)。割り込みの間引き(ITR)はなし</td></tr>
+      <tr><td class="k">割り込み</td><td>MSI 1 本(MSI-X はなく、Linux は MSI に切り替えて動く)。82574 の自動マスク(IAME / IAM)あり。割り込みの間引き(ITR)はなし</td></tr>
       <tr><td class="k">オフロード</td><td>送信: IPv4 ヘッダ / TCP / UDP チェックサム、TSO(IPv4・IPv6)。受信: なし(Windows が検査)</td></tr>
       <tr><td class="k">キュー</td><td>送信リング 2 本、受信リング 1 本(RSS の振り分けは全部キュー 0)</td></tr>
-      <tr><td class="k">カード内サービス局</td><td><code>192.168.2.250</code>(MAC <code>02:48:56:53:00:FE</code>)。UDP 7 番 エコー、7001 番 状態の読み出し、7002 番 LAN ケーブル診断、TCP 80 番 ウェブページ。この PC からだけ届く</td></tr>
+      <tr><td class="k">カード内サービス局</td><td><code>192.168.2.250</code>(MAC <code>02:48:56:53:00:FE</code>)。UDP 7 番 エコー、7001 番 状態の読み出し、7002 番 LAN ケーブル診断、TCP 80 番 ウェブページ。カードを挿した PC からだけ届く</td></tr>
       <tr><td class="k">監視</td><td>FPGA 温度と電源電圧(XADC)、通信量・パケット数・エラー数、パケットサイズとプロトコルの内訳、SFP モジュールの PHY 情報。2 秒ごとの履歴を約 68 分ぶんカード内に記録。起動時に LAN ケーブル診断を 1 回自動実行</td></tr>
-      <tr><td class="k">ネットワークエミュレーター</td><td>受信・送信それぞれ別々に、遅延(ms)、ゆらぎ、パケットロス(0.1% 単位)、速度制限(kbit/s)、待ち行列の上限(ms)をかけられる。ウェブページから ON / OFF。設定はプリセットとしてブラウザに保存できる。バッファは基板の DDR2 で各方向 128 MB(s74〜)</td></tr><tr><td class="k">メモリ</td><td>DDR2 SDRAM 256 MB(Samsung K4T1G16 × 2、32 ビット、DDR2-800)。Xilinx MIG 7 Series で制御し、エミュレーターのバッファに使う(s74〜)</td></tr>
-      <tr><td class="k">起動</td><td>SPI フラッシュ N25Q64 から自動構成(s80 を書き込み済み)</td></tr>
+      <tr><td class="k">ネットワークエミュレーター</td><td>受信・送信それぞれ別々に、遅延(ms)、ゆらぎ、パケットロス(0.1% 単位)、速度制限(kbit/s)、待ち行列の上限(ms)をかけられる。ウェブページから ON / OFF。設定はプリセットとしてブラウザに保存できる。バッファは基板の DDR2 で各方向 128 MB</td></tr><tr><td class="k">メモリ</td><td>DDR2 SDRAM 256 MB(Samsung K4T1G16 × 2、32 ビット、DDR2-800)。Xilinx MIG 7 Series で制御し、エミュレーターのバッファに使う</td></tr>
+      <tr><td class="k">起動</td><td>SPI フラッシュ N25Q64 から自動構成</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -226,7 +226,7 @@ pre.cmd { margin: 6px 0 10px; padding: 10px 12px; background: var(--paper); bord
     <text x="825" y="291" text-anchor="middle" class="s-m">gmii_mac</text>
     <text x="825" y="315" text-anchor="middle" class="s-l">CRC・フィルタ</text>
 
-    <!-- network emulator + traffic mix (s64..s71) -->
+    <!-- network emulator + traffic mix -->
     <rect x="873" y="186" width="60" height="214" rx="4" class="s-new"/>
     <text x="903" y="248" text-anchor="middle" class="s-t">エミュ</text>
     <text x="903" y="264" text-anchor="middle" class="s-t">レーター</text>
@@ -258,7 +258,7 @@ pre.cmd { margin: 6px 0 10px; padding: 10px 12px; background: var(--paper); bord
     <!-- SFP cages / router -->
     <rect x="1055" y="186" width="90" height="92" rx="6" class="s-empty"/>
     <text x="1100" y="226" text-anchor="middle" class="s-t">上段ケージ</text>
-    <text x="1100" y="244" text-anchor="middle" class="s-l">(今は空)</text>
+    <text x="1100" y="244" text-anchor="middle" class="s-l">銅線 SFP</text>
     <rect x="1055" y="300" width="90" height="100" rx="6" class="s-ext"/>
     <text x="1100" y="336" text-anchor="middle" class="s-t">下段ケージ</text>
     <text x="1100" y="352" text-anchor="middle" class="s-l">銅線 SFP</text>
@@ -266,7 +266,7 @@ pre.cmd { margin: 6px 0 10px; padding: 10px 12px; background: var(--paper); bord
     <rect x="1165" y="186" width="85" height="214" rx="6" class="s-ext"/>
     <text x="1207" y="296" text-anchor="middle" class="s-t">ルータ</text>
 
-    <!-- s74: DDR2 behind the emulator -->
+    
     <rect x="1160" y="410" width="90" height="64" rx="6" class="s-ext"/>
     <text x="1205" y="429" text-anchor="middle" class="s-t">DDR2 256 MB</text>
     <text x="1205" y="445" text-anchor="middle" class="s-m">K4T1G16 ×2</text>
@@ -323,31 +323,31 @@ pre.cmd { margin: 6px 0 10px; padding: 10px 12px; background: var(--paper); bord
     <span><span class="sw" style="background:var(--zone-c)"></span>監視 200 MHz</span>
     <span style="color:var(--accent)">━ 送信</span>
     <span style="color:var(--warn)">━ 受信</span>
-    <span>緑の枠 = s38 以降に追加・作り直した部分</span>
+    
   </div>
   </div>
   <div class="col">
-    <p>FPGA の中は 3 つのクロックの世界に分かれます。左の 62.5 MHz 側は PCIe と話す部分で、レジスタ、割り込み、DMA、リング処理があります。右の 125 MHz 側はネットワークの速度で動く部分で、送信の加工(TSO・チェックサム)、カード内サービス局(ウェブサーバを含む)、MAC、ネットワークエミュレーターと通信の統計、PCS があります。エミュレーターは MAC と PCS の間の GMII に、受信・送信それぞれ 1 つずつ入っていて、待たせるフレームは基板の DDR2(256 MB)に置きます(s74〜)。下の 200 MHz 側では、SFP モジュールと I2C で話す管理回路、FPGA 内蔵の温度・電圧センサー(XADC)、2 秒ごとの履歴を記録する回路が動きます。</p>
+    <p>FPGA の中は 3 つのクロックの世界に分かれます。左の 62.5 MHz 側は PCIe と話す部分で、レジスタ、割り込み、DMA、リング処理があります。右の 125 MHz 側はネットワークの速度で動く部分で、送信の加工(TSO・チェックサム)、カード内サービス局(ウェブサーバを含む)、MAC、ネットワークエミュレーターと通信の統計、PCS があります。エミュレーターは MAC と PCS の間の GMII に、受信・送信それぞれ 1 つずつ入っていて、待たせるフレームは基板の DDR2(256 MB)に置きます。下の 200 MHz 側では、SFP モジュールと I2C で話す管理回路、FPGA 内蔵の温度・電圧センサー(XADC)、2 秒ごとの履歴を記録する回路が動きます。</p>
     <p>PC とのデータのやり取りは、すべて FPGA 側から PC のメモリを読み書きする DMA(バスマスタ)で行います。ドライバは PC のメモリ上に「リング」と呼ばれる記述子の並びを用意し、FPGA はそこに書かれた指示に従って動きます。</p>
   </div>
 </section>
 
 <section id="pc" class="col">
   <h2><span class="no">3</span>OS から見た姿</h2>
-  <p>Windows も Linux も PCIe の ID を見て、本物の Intel 82574L だと思って標準のドライバ(Windows は <code>e1i68x64</code>、Linux は <code>e1000e</code>)を読み込みます。そのため FPGA は、ドライバが期待するとおりに応える必要があります。2 つのドライバは使うレジスタの機能が少し違い、Linux で必要だった割り込みの自動マスクは s80 で加えました。</p>
+  <p>Windows も Linux も PCIe の ID を見て、本物の Intel 82574L だと思って標準のドライバ(Windows は <code>e1i68x64</code>、Linux は <code>e1000e</code>)を読み込みます。そのため FPGA は、ドライバが期待するとおりに応える必要があります。2 つのドライバは使うレジスタの機能が少し違い、Linux の e1000e は割り込みの自動マスク(IAME / IAM)に頼るので、それも実装しています。</p>
   <ul>
     <li><b>BAR0(128 KB):</b> 82574L のレジスタ空間です。ドライバはここを読み書きして NIC を操作します。CTRL、STATUS、ICR/IMS(割り込み)、リングの位置(TDH/TDT、RDH/RDT)などを実装しています。</li>
     <li><b>EEPROM の模擬:</b> 64 語の EEPROM を回路で持ち、MAC アドレスなどを返します。チェックサムは合計が <code>0xBABA</code> になるよう合成時に計算しています。</li>
     <li><b>PHY レジスタの模擬:</b> ドライバは MDIC レジスタ経由で PHY を読みに来ます。FPGA は 82574L 内蔵 PHY のふりをして応えます。この模擬 PHY は、SFP モジュールの本物の PHY(88E1111)とは別物です。</li>
     <li><b>リンク状態:</b> STATUS のリンクビットは、使用中のケージの PCS が実際にモジュールと同期できているか(約 1 ms のデバウンスつき)で決まります。リンクが変わると割り込み(LSC)を出します。</li>
-    <li><b>割り込み:</b> ICR の要因と IMS のマスクの論理積が立ち上がると MSI を 1 発送ります。ICR は読み出しでも書き込み(1 を書いてクリア)でも消せます。82574 の自動マスクも持っています(s80): CTRL_EXT.IAME(ビット 27)が 1 なら、ICR を読んだとき INT_ASSERTED(読んだ値のビット 31)が立っていれば IMS から IAM のビットを消します。Linux の e1000e はこれを前提に、割り込み処理で ICR を読むだけにして、処理の最後に IMS を書いて割り込みを戻します。ICS を書いたとき有効な要因が残っていれば、MSI をもう 1 発送ります(取りこぼしの保険)。</li>
+    <li><b>割り込み:</b> ICR の要因と IMS のマスクの論理積が立ち上がると MSI を 1 発送ります。ICR は読み出しでも書き込み(1 を書いてクリア)でも消せます。82574 の自動マスクも持っています: CTRL_EXT.IAME(ビット 27)が 1 なら、ICR を読んだとき INT_ASSERTED(読んだ値のビット 31)が立っていれば IMS から IAM のビットを消します。Linux の e1000e はこれを前提に、割り込み処理で ICR を読むだけにして、処理の最後に IMS を書いて割り込みを戻します。ICS を書いたとき有効な要因が残っていれば、MSI をもう 1 発送ります(取りこぼしの保険)。</li>
   </ul>
-  <p>Windows のデバイスマネージャーでは「Intel(R) Gigabit CT Desktop Adapter」、アダプタ名は「イーサネット 4」です(s39 で PCIe 部分を替えたとき、インスタンス ID が変わって名前が付き直りました)。</p>
+  
 </section>
 
 <section id="pcie" class="col">
   <h2><span class="no">4</span>PCIe</h2>
-  <p>s39 で、OSS の PCIe コア(Gen1 x1)から Xilinx 純正の 7 Series Integrated Block(Gen2 x4)に載せ替えました。IP は 82574L として設定しています(ID、BAR0 128 KB 32 ビット非プリフェッチ、MSI)。</p>
+  <p>PCIe には Xilinx 純正の 7 Series Integrated Block(Gen2 x4)を使います。IP は 82574L として設定しています(ID、BAR0 128 KB 32 ビット非プリフェッチ、MSI)。</p>
   <ul>
     <li><b>速度:</b> 5.0 GT/s × 4 レーン。IP の中は 64 ビット / 250 MHz で動きます。</li>
     <li><b>NIC 側との受け渡し(<code>e1000_xip.v</code>):</b> 受信 TLP は非同期 FIFO、送信 TLP は非同期パケット FIFO(<code>xpm_fifo_axis</code>)で 62.5 MHz 側とつなぎます。設定値は 2 回続けて同じ値なら取り込み、割り込み要求はトグルの受け渡しで送ります。</li>
@@ -358,12 +358,12 @@ pre.cmd { margin: 6px 0 10px; padding: 10px 12px; background: var(--paper); bord
 
 <section id="dma" class="col">
   <h2><span class="no">5</span>DMA</h2>
-  <p>s45 で DMA エンジン(<code>dma_master</code>)を作り直し、読み出しと書き込みを別々のチャンネルにしました。PC のメモリから読む返事を待っている間にも、受信データの書き込みを進められます。</p>
+  <p>DMA エンジン(<code>dma_master</code>)は、読み出しと書き込みが別々のチャンネルです。PC のメモリから読む返事を待っている間にも、受信データの書き込みを進められます。</p>
   <ul>
     <li><b>読み出しチャンネル:</b> MRd を 1 つずつ出して、返事(CplD)を待ちます。記述子と送信データの読み出しに使います。</li>
     <li><b>書き込みチャンネル:</b> MWr を出します。受信データと記述子の書き戻しに使います。</li>
     <li><b>調停:</b> 送受信リングは、使いたいチャンネルを取引ごとに要求します。受信リングが優先です。</li>
-    <li><b>送信リング 2 本の順番:</b> 送信トークンを持っているリングだけがパケットを始められます。トークンを受け取ったリングは必ず 1 パケット送ってから相手に渡します(s48〜s49)。2 本の出力が混ざってヘッダが壊れる不具合を、これで直しました。</li>
+    <li><b>送信リング 2 本の順番:</b> 送信トークンを持っているリングだけがパケットを始められます。トークンを受け取ったリングは必ず 1 パケット送ってから相手に渡します。2 本の出力が混ざってヘッダが壊れるのを防ぐためです。</li>
   </ul>
 </section>
 
@@ -422,12 +422,12 @@ pre.cmd { margin: 6px 0 10px; padding: 10px 12px; background: var(--paper); bord
       <tr><td class="mono">UDP 7001</td><td>状態の読み出し(読み出し専用)。300 バイトの返事に、'ST' と 64 語(ビッグエンディアン)のスナップショットが入る</td><td class="mono">udp_status.ps1</td></tr>
       <tr><td class="mono">UDP 7002</td><td>LAN ケーブル診断を起動する(返事は 7001 と同じ形)。結果は状態語 39〜40 に入る</td><td class="mono">udp_cable.ps1</td></tr>
       <tr><td class="mono">TCP 80 /</td><td>ウェブページ(約 18.9 KB、13 セグメント)。状態語の一部(74 語)を 16 進で埋め込んで返す</td><td>ブラウザ</td></tr>
-      <tr><td class="mono">TCP 80 /s…</td><td>ネットワークエミュレーターの設定(<code>/s</code> + 16 進 43 桁: 受信・送信それぞれ遅延 4 桁、揺らぎ 4 桁、ロス 4 桁、速度制限 5 桁、待ち行列 4 桁、最後に向き 1 桁)。返事は普通のページ</td><td>(ページのボタンが使う)</td></tr><tr><td class="mono">TCP 80 /r</td><td>統計のリセット(s70・s72)。通信量・パケット・エラー・統計のカウンタを 0 に戻し、グラフを空にして、温度の最高・最低を測り直す。稼働時間は消さない。返事は普通のページ</td><td>(RESET STATS ボタンが使う)</td></tr>
+      <tr><td class="mono">TCP 80 /s…</td><td>ネットワークエミュレーターの設定(<code>/s</code> + 16 進 43 桁: 受信・送信それぞれ遅延 4 桁、揺らぎ 4 桁、ロス 4 桁、速度制限 5 桁、待ち行列 4 桁、最後に向き 1 桁)。返事は普通のページ</td><td>(ページのボタンが使う)</td></tr><tr><td class="mono">TCP 80 /r</td><td>統計のリセット。通信量・パケット・エラー・統計のカウンタを 0 に戻し、グラフを空にして、温度の最高・最低を測り直す。稼働時間は消さない。返事は普通のページ</td><td>(RESET STATS ボタンが使う)</td></tr>
       <tr><td class="mono">TCP 80 /h</td><td>履歴(バイナリ 8,196 バイト、6 セグメント)。ページが開いたときに 1 回取りに来る</td><td>(ページが自動で使う)</td></tr>
     </tbody>
   </table></div>
   <h3>状態語(7001 の返事)</h3>
-  <p>状態語は、要求が届いた瞬間に 200 MHz 側でまとめてコピーした値です。s64 で 128 語に増えました(UDP 7001 の返事は今も 0〜63 語だけ)。</p>
+  <p>状態語は、要求が届いた瞬間に 200 MHz 側でまとめてコピーした値です。全部で 128 語あり、UDP 7001 の返事には 0〜63 語が入ります(ウェブページはその先の語も使います)。</p>
   <div class="tbl"><table>
     <thead><tr><th>語</th><th>中身</th></tr></thead>
     <tbody>
@@ -440,15 +440,15 @@ pre.cmd { margin: 6px 0 10px; padding: 10px 12px; background: var(--paper); bord
       <tr><td class="num">27–28</td><td>相手機器とのクロックのずれ(ppm)の計数値</td></tr>
       <tr><td class="num">29–32</td><td>参照クロック、LTSSM の履歴など</td></tr>
       <tr><td class="num">33–48</td><td>SFP モジュール: PHY のレジスタ(ID、状態、相手の対応速度、受信エラー)、ケーブル診断の結果、ベンダー名、型番</td></tr>
-      <tr><td class="num">49–52</td><td>XADC: 温度・VCCINT、VCCAUX・VCCBRAM、温度の最高・最低、読み出し回数(s53)</td></tr>
-      <tr><td class="num">53–55</td><td>線上の送信・受信バイト数(32 ビット、グレイ符号)と、その桁あふれ回数(語 55: 上位 16 ビットが送信、下位 16 ビットが受信、それぞれグレイ符号)(s56・s60)</td></tr>
-      <tr><td class="num">56–57</td><td>送信・受信フレーム数(32 ビット、グレイ符号)(s60)</td></tr>
-      <tr><td class="num">58–59</td><td>CRC 不良フレーム数、破棄したフレーム数(長すぎ・符号エラー・スロット満杯)(32 ビット、グレイ符号)(s60)</td></tr>
-      <tr><td class="num">60</td><td>PHY の受信エラーの累計(応答のあった読み出しだけを足す)(s60・s62)</td></tr>
-      <tr><td class="num">61</td><td>履歴の記録件数(グレイ符号)。× 2 秒 = 稼働時間(s60)</td></tr>
-      <tr><td class="num">64–76</td><td>受信の統計(グレイ符号): サイズ 6 段階(≤64、65–127、128–255、256–511、512–1023、≥1024 バイト)、プロトコル 7 種(IPv4 TCP / UDP / ICMP / その他、IPv6、ARP、その他)(s64)</td></tr>
-      <tr><td class="num">77–89</td><td>送信の統計(同じ並び)(s64)</td></tr>
-      <tr><td class="num">90</td><td>エミュレーター: 向き・各方向が動作中か(s64。バッファ使用量は s74 から語 102・103)</td></tr><tr><td class="num">91–92 / 97</td><td>受信側の設定: 遅延と揺らぎ(ms)、ロス(0.1%)と待ち行列(ms)、速度制限(kbit/s)(s70・s71)</td></tr><tr><td class="num">93–96</td><td>エミュレーターで捨てたフレーム数(グレイ符号): 受信のロス、受信のあふれ、送信のロス、送信のあふれ(s64)</td></tr><tr><td class="num">98–100</td><td>送信側の設定(同じ並び)(s70・s71)</td></tr><tr><td class="num">101</td><td>RESET STATS をした時点の履歴の件数。ページはこれより後の履歴だけをグラフにする(s72)</td></tr><tr><td class="num">102–103</td><td>エミュレーターで待っているバイト数(受信、送信)。32 バイト単位、見出し込み(s74)</td></tr><tr><td class="num">104</td><td>DDR2 の状態: bit 31 初期調整(キャリブレーション)完了、bit 30 エミュレーターから使用可、bit 29 400 MHz の MMCM ロック、bit 28 リセット解除、bit 19:12 / 11:4 受信・送信側の空読み回数(0 のはず)(s74・s75)</td></tr><tr><td class="num">105</td><td>キューの FIFO があふれた回数(入口 送信・受信、出口 送信・受信、各 8 ビット。0 のはず)(s75)</td></tr><tr><td class="num">106</td><td>受信エミュレーターの入口・出口で FCS が合わなかったフレーム数(上位 16 ビット 出口、下位 入口。0 のはず)(s76)</td></tr>
+      <tr><td class="num">49–52</td><td>XADC: 温度・VCCINT、VCCAUX・VCCBRAM、温度の最高・最低、読み出し回数</td></tr>
+      <tr><td class="num">53–55</td><td>線上の送信・受信バイト数(32 ビット、グレイ符号)と、その桁あふれ回数(語 55: 上位 16 ビットが送信、下位 16 ビットが受信、それぞれグレイ符号)</td></tr>
+      <tr><td class="num">56–57</td><td>送信・受信フレーム数(32 ビット、グレイ符号)</td></tr>
+      <tr><td class="num">58–59</td><td>CRC 不良フレーム数、破棄したフレーム数(長すぎ・符号エラー・スロット満杯)(32 ビット、グレイ符号)</td></tr>
+      <tr><td class="num">60</td><td>PHY の受信エラーの累計(応答のあった読み出しだけを足す)</td></tr>
+      <tr><td class="num">61</td><td>履歴の記録件数(グレイ符号)。× 2 秒 = 稼働時間</td></tr>
+      <tr><td class="num">64–76</td><td>受信の統計(グレイ符号): サイズ 6 段階(≤64、65–127、128–255、256–511、512–1023、≥1024 バイト)、プロトコル 7 種(IPv4 TCP / UDP / ICMP / その他、IPv6、ARP、その他)</td></tr>
+      <tr><td class="num">77–89</td><td>送信の統計(同じ並び)</td></tr>
+      <tr><td class="num">90</td><td>エミュレーター: 向き・各方向が動作中か(バッファ使用量は語 102・103)</td></tr><tr><td class="num">91–92 / 97</td><td>受信側の設定: 遅延と揺らぎ(ms)、ロス(0.1%)と待ち行列(ms)、速度制限(kbit/s)</td></tr><tr><td class="num">93–96</td><td>エミュレーターで捨てたフレーム数(グレイ符号): 受信のロス、受信のあふれ、送信のロス、送信のあふれ</td></tr><tr><td class="num">98–100</td><td>送信側の設定(同じ並び)</td></tr><tr><td class="num">101</td><td>RESET STATS をした時点の履歴の件数。ページはこれより後の履歴だけをグラフにする</td></tr><tr><td class="num">102–103</td><td>エミュレーターで待っているバイト数(受信、送信)。32 バイト単位、見出し込み</td></tr><tr><td class="num">104</td><td>DDR2 の状態: bit 31 初期調整(キャリブレーション)完了、bit 30 エミュレーターから使用可、bit 29 400 MHz の MMCM ロック、bit 28 リセット解除、bit 19:12 / 11:4 受信・送信側の空読み回数(0 のはず)</td></tr><tr><td class="num">105</td><td>キューの FIFO があふれた回数(入口 送信・受信、出口 送信・受信、各 8 ビット。0 のはず)</td></tr><tr><td class="num">106</td><td>受信エミュレーターの入口・出口で FCS が合わなかったフレーム数(上位 16 ビット 出口、下位 入口。0 のはず)</td></tr>
     </tbody>
   </table></div>
   <h3>LAN ケーブル診断</h3>
@@ -459,16 +459,16 @@ pre.cmd { margin: 6px 0 10px; padding: 10px 12px; background: var(--paper); bord
     <li>ページ(レジスタ 22)を 0〜3 に切り替えて、ペア A〜D の結果を読みます。<code>[14:13]</code> が 0 正常、1 ショート、2 断線、3 失敗、<code>[7:0]</code> が故障点までの距離(<code>0xFF</code> = 故障点なし)。距離[m] ≒ 0.8018 × 値 − 28.751。</li>
     <li>PHY を元の設定でリセットして、リンクを戻します。</li>
   </ol>
-  <p>診断中はカードの LAN が約 7 秒切れます。結果はリンクが戻ってから読み出します。s57 からは、FPGA が起動して PHY が応答した直後(約 2 秒後)に 1 回だけ自動で実行するので、ページの診断欄が「未実行」になることはありません。手動の診断はいつでもできます。</p>
-  <pre class="cmd">powershell -ExecutionPolicy Bypass -File FPGA\oss\udp_status.ps1          # 状態(-Watch 5 で 5 秒ごと)
-powershell -ExecutionPolicy Bypass -File FPGA\oss\udp_cable.ps1 -Info     # モジュールとリンクの情報だけ
-powershell -ExecutionPolicy Bypass -File FPGA\oss\udp_cable.ps1           # ケーブル診断(LAN が数秒切れる)
-powershell -ExecutionPolicy Bypass -File FPGA\oss\nic_log.ps1             # 1 秒ごとに CSV へ記録(Ctrl+C で終了)</pre>
+  <p>診断中はカードの LAN が約 7 秒切れます。結果はリンクが戻ってから読み出します。FPGA が起動して PHY が応答した直後(約 2 秒後)に 1 回だけ自動で実行するので、ページの診断欄が「未実行」になることはありません。手動の診断はいつでもできます。</p>
+  <pre class="cmd">powershell -ExecutionPolicy Bypass -File tools\udp_status.ps1             # 状態(-Watch 5 で 5 秒ごと)
+powershell -ExecutionPolicy Bypass -File tools\udp_cable.ps1 -Info        # モジュールとリンクの情報だけ
+powershell -ExecutionPolicy Bypass -File tools\udp_cable.ps1               # ケーブル診断(LAN が数秒切れる)
+powershell -ExecutionPolicy Bypass -File tools\nic_log.ps1                # 1 秒ごとに CSV へ記録(Ctrl+C で終了)</pre>
 </section>
 
 <section id="web" class="col">
   <h2><span class="no">10</span>ウェブページ(TCP 80)</h2>
-  <p>s54 から、サービス局が小さなウェブサーバになりました。ブラウザで <code>http://192.168.2.250</code> を開くと、カードが自分でページを返します。接続の状態は覚えず、届いたパケットだけを見て返事を作ります(<code>e1000_svc54.v</code>)。</p>
+  <p>サービス局は小さなウェブサーバも兼ねます。ブラウザで <code>http://192.168.2.250</code> を開くと、カードが自分でページを返します。接続の状態は覚えず、届いたパケットだけを見て返事を作ります(<code>e1000_svc54.v</code>)。</p>
   <div class="tbl"><table>
     <thead><tr><th>届いたもの</th><th>返すもの</th></tr></thead>
     <tbody>
@@ -484,26 +484,27 @@ powershell -ExecutionPolicy Bypass -File FPGA\oss\nic_log.ps1             # 1 �
     <li><b>ページの中身:</b> <code>e1000\http_page.html</code> を <code>gen_page.ps1</code> が ROM(<code>e1000_page.vh</code>)に変換します。ページのうち 74 語ぶん(592 文字)は、送るときに状態語のスナップショットを 16 進で書き込みます。</li>
     <li><b>チェックサム:</b> ペイロードを先に書きながら TCP の和を取り、最後にヘッダ(IP・TCP のチェックサム入り)を書きます。</li>
     <li><b>大きさ:</b> 1 回の返事は最大 14 セグメント(今のページは 13)。セグメント 1 つにつき返事のスロットを 1 つ使います(スロットは全部で 16 個)。</li>
-    <li><b>ページの構成(s71〜s73):</b> 幅 1280 px 以上では、上段が 3 列のダッシュボードで、左に LIVE(温度・通信量のグラフ、2 段ぶんの高さ)、中と右に STATUS(パケット数と平均サイズ、エラー率、累計通信量、クロック差、電源電圧)・TRAFFIC MIX(受信・送信のサイズとプロトコル)・DEVICE(リンクとケーブル長の目安、相手の機器の対応速度、PCIe、SFP モジュール、ケーブル診断)・ABOUT(版、FPGA、見せかけの型、MAC、局のアドレス、メモリ DDR2 の状態 ready / not ready)を 2 × 2 で並べ、箱の上下の線をそろえます。下段は全幅のネットワークエミュレーター。900〜1279 px では 2 列、それより狭いと 1 列。見出しの右端には時刻と RESET STATS ボタン。</li><li><b>エミュレーターの操作(s70〜s73):</b> 受信(RX)と送信(TX)の 2 行 × 5 項目(DELAY ms、JITTER ms、LOSS %、LIMIT kbit/s、QUEUE ms)。ON / OFF ボタンは押したときの動作を表示し(OFF のとき ON)、RESET で全部 0 に戻します。ON の間は値を変えるとすぐ反映され、状態の行に ACTIVE をオレンジで出します。プリセットは自分で保存(SAVE)・呼び出し・削除(DELETE)でき、ブラウザの localStorage(キー <code>nicp</code>)に入るので、カードやフラッシュには書きません。最初から入っているプリセットはありません(s72)。</li><li><b>確認の画面(s72):</b> SAVE の名前入力、DELETE と RESET STATS の確認は、ブラウザ標準のポップアップではなくページ内の小さなダイアログで行います(Enter で OK、Esc で取り消し)。2 秒ごとに裏で読み直して、ページ全体は再読み込みしません。</li>
-    <li><b>LINK と LINK PARTNER(DEVICE 欄):</b> LINK は SFP モジュールと相手(ルータなど)が実際につながった速度と、ケーブル長の目安です。LINK PARTNER は、相手が自動ネゴシエーションで知らせてきた対応速度で、モジュールの PHY(88E1111)のレジスタ 5 と 10 から読みます。大きい文字は相手が対応する最も速い組み合わせ、「Supports」は相手が対応する速度の一覧です。カードが対応する速度ではありません(カードは 1000 Mbit/s 固定)。</li>範囲のボタン(1min・10min・1hr、初期は 10min)は LIVE の見出しの右。縦軸はどちらも表示範囲に合わせて自動調整(通信量はリニア)。開いた瞬間に <code>/h</code> からカード内の履歴を読み込みます。</li>
+    <li><b>ページの構成:</b> 幅 1280 px 以上では、上段が 3 列のダッシュボードで、左に LIVE(温度・通信量のグラフ、2 段ぶんの高さ)、中と右に STATUS(パケット数と平均サイズ、エラー率、累計通信量、クロック差、電源電圧)・TRAFFIC MIX(受信・送信のサイズとプロトコル)・DEVICE(リンクとケーブル長の目安、相手の機器の対応速度、PCIe、SFP モジュール、ケーブル診断)・ABOUT(版、FPGA、見せかけの型、MAC、局のアドレス、メモリ DDR2 の状態 ready / not ready)を 2 × 2 で並べ、箱の上下の線をそろえます。下段は全幅のネットワークエミュレーター。900〜1279 px では 2 列、それより狭いと 1 列。見出しの右端には時刻と RESET STATS ボタン。</li><li><b>エミュレーターの操作:</b> 受信(RX)と送信(TX)の 2 行 × 5 項目(DELAY ms、JITTER ms、LOSS %、LIMIT kbit/s、QUEUE ms)。ON / OFF ボタンは押したときの動作を表示し(OFF のとき ON)、RESET で全部 0 に戻します。ON の間は値を変えるとすぐ反映され、状態の行に ACTIVE をオレンジで出します。プリセットは自分で保存(SAVE)・呼び出し・削除(DELETE)でき、ブラウザの localStorage(キー <code>nicp</code>)に入るので、カードやフラッシュには書きません。最初から入っているプリセットはありません。</li><li><b>確認の画面:</b> SAVE の名前入力、DELETE と RESET STATS の確認は、ブラウザ標準のポップアップではなくページ内の小さなダイアログで行います(Enter で OK、Esc で取り消し)。2 秒ごとに裏で読み直して、ページ全体は再読み込みしません。</li>
+    <li><b>LINK と LINK PARTNER(DEVICE 欄):</b> LINK は SFP モジュールと相手(ルータなど)が実際につながった速度と、ケーブル長の目安です。LINK PARTNER は、相手が自動ネゴシエーションで知らせてきた対応速度で、モジュールの PHY(88E1111)のレジスタ 5 と 10 から読みます。大きい文字は相手が対応する最も速い組み合わせ、「Supports」は相手が対応する速度の一覧です。カードが対応する速度ではありません(カードは 1000 Mbit/s 固定)。</li>
+    <li><b>グラフ:</b> 温度と通信量。範囲のボタン(1min・10min・1hr、初期は 10min)は LIVE の見出しの右。縦軸はどちらも表示範囲に合わせて自動調整(通信量はリニア)。開いた瞬間に <code>/h</code> からカード内の履歴を読み込みます。</li>
   </ul>
-  <div class="note">ページを開けるのは今はこの PC からだけです。LAN の他の機器に公開する場合は、7002 番(ケーブル診断、LAN が切れる)を開けないこと、ルータで 192.168.2.250 を DHCP の配布から外すこと、ポート開放はしないことが前提です。</div>
+  <div class="note">ページを開けるのは、カードを挿した PC からだけです。LAN の他の機器に公開する場合は、7002 番(ケーブル診断、LAN が切れる)を開けないこと、ルータで 192.168.2.250 を DHCP の配布から外すこと、ポート開放はしないことが前提です。</div>
 </section>
 
 <section id="mon" class="col">
   <h2><span class="no">11</span>監視と記録</h2>
   <ul>
-    <li><b>温度・電圧(<code>e1000_sysmon.v</code>):</b> FPGA 内蔵の XADC を連続測定(16 回平均)にして、温度、VCCINT、VCCAUX、VCCBRAM と、温度の最高・最低を約 100 µs ごとに読みます。起動直後の読み出しが失われて止まった(s53)ので、10 ms 待ってから始め、返事がなければやり直します。</li>
+    <li><b>温度・電圧(<code>e1000_sysmon.v</code>):</b> FPGA 内蔵の XADC を連続測定(16 回平均)にして、温度、VCCINT、VCCAUX、VCCBRAM と、温度の最高・最低を約 100 µs ごとに読みます。起動直後の読み出しが失われることがあるので、10 ms 待ってから始め、返事がなければやり直します。</li>
     <li><b>通信量:</b> GMII の線上で 1 クロックに 1 バイトずつ数えるので、カウンタは 1 ずつしか増えません。そのためグレイ符号のまま 200 MHz 側へ渡せます。ページ側でグレイ符号を戻して、差分から速度を出します。プリアンブルと FCS も含んだ値です。</li>
-    <li><b>パケット数・エラー数(s60):</b> フレームの始まりの数と、MAC が CRC 不良・破棄と判断した数を、32 ビットのグレイ符号カウンタで数えます。平均パケットサイズ = バイト数の差 ÷ パケット数の差 − 8(プリアンブル)。</li>
-    <li><b>PHY の受信エラー:</b> 88E1111 のレジスタ 21(読むと 0 に戻る)を毎秒読み、累計します。応答のなかった読み出し(0xFFFF)は足しません(s62)。</li>
-    <li><b>履歴(<code>e1000_hist.v</code>、s58):</b> 2 秒ごとに 32 ビットを 1 件、2048 件(約 68 分)のリングに書きます。上位 10 ビットが温度(XADC コード − 2048)、続く 11 ビットずつが受信・送信のバイト数(2 秒ぶん)を 11 ビットの浮動小数(指数 5 ビット + 仮数 6 ビット、誤差 1.5% 以内)で表したものです。ブロック RAM 2 個、読み出しはウェブサーバのクロックで行います。</li>
+    <li><b>パケット数・エラー数:</b> フレームの始まりの数と、MAC が CRC 不良・破棄と判断した数を、32 ビットのグレイ符号カウンタで数えます。平均パケットサイズ = バイト数の差 ÷ パケット数の差 − 8(プリアンブル)。</li>
+    <li><b>PHY の受信エラー:</b> 88E1111 のレジスタ 21(読むと 0 に戻る)を毎秒読み、累計します。応答のなかった読み出し(0xFFFF)は足しません。</li>
+    <li><b>履歴(<code>e1000_hist.v</code>):</b> 2 秒ごとに 32 ビットを 1 件、2048 件(約 68 分)のリングに書きます。上位 10 ビットが温度(XADC コード − 2048)、続く 11 ビットずつが受信・送信のバイト数(2 秒ぶん)を 11 ビットの浮動小数(指数 5 ビット + 仮数 6 ビット、誤差 1.5% 以内)で表したものです。ブロック RAM 2 個、読み出しはウェブサーバのクロックで行います。</li>
     <li><b>稼働時間:</b> 履歴の件数 × 2 秒です。</li>
     <li><b>PC での記録(<code>nic_log.ps1</code>):</b> カードのウェブページを一定間隔で読み、前回との差から速度などを計算して CSV に 1 行ずつ追記します。状態語の並びはページ自身から読み取るので、ページを作り直してもそのまま使えます。時間の差はカード内の 200 MHz カウンタで測ります。<br>
       列: time、uptime_s、温度(今・最高・最低)・電圧、受信・送信の速度・パケット数・平均サイズ・累計、crc_errors、dropped、phy_errors、clock_ppm、link_mbps、emu_on、受信・送信それぞれのエミュレーター設定(emu_rx_delay_ms、_jitter_ms、_loss_pct、_limit_kbps、_queue_ms と emu_tx_ の同じ 5 列)、エミュレーターのバッファ使用量(バイト、受信・送信)と捨てた数(ロス・あふれ × 受信・送信)の 38 列。<code>-Mix</code> で受信・送信のサイズ 6 段階とプロトコル 7 種を加えて 64 列。<code>Get-Help .\nic_log.ps1 -Full</code> で使い方を表示できます。RESET STATS でカウンタが戻ったときは、その 1 回だけ速度の計算を飛ばします。<br>
-      オプション: <code>-Interval</code>(秒、初期 1)、<code>-Duration</code>(秒、0 = Ctrl+C まで)、<code>-Out</code>(保存先、初期は <code>FPGA\oss\logs\nic_log_日付_時刻.csv</code>)。1 秒ごとだと 1 日で約 8 万 6 千行・約 17 MB(<code>-Mix</code> 付きで約 29 MB)。</li>
-    <li><b>パケットサイズとプロトコル(<code>e1000_fstats.v</code>、s64):</b> 線の側の GMII で、フレームが終わるたびに長さ(FCS 込み)とイーサタイプ・IP のプロトコル番号を見て、6 段階のサイズと 7 種のプロトコルのカウンタ(32 ビット、グレイ符号)を進めます。</li>
-    <li><b>ネットワークエミュレーター(<code>e1000_impair_ddr.v</code> + <code>e1000_ddrq.v</code>、s74〜):</b> 送信は MAC と SFP 切替の間、受信は SFP 切替と MAC の間の GMII に入ります。フレームはプリアンブルごと、32 バイト単位の「記録」にして DDR2 にためます。記録の先頭 8 バイトは見出し(フレーム長と、48 ビットの送り出し時刻 = 届いた時刻 + 遅延 + 0〜揺らぎの乱数)で、続けてフレームのバイトが並びます。見出しのある先頭の語はフレームが終わってから最後に書き、それを書いてから読み出し側に見せます(コミット)。DDR2 は方向ごとに 128 MB の輪(リング)で、125 MHz 側と DDR 側(100 MHz)の間は XPM の非同期 FIFO でつなぎます。読み出しは、コミットから 2.5〜5 µs たった語だけを先読みし、記録がまるごと出口の FIFO にそろって、送り出し時刻を過ぎ、速度制限のトークンがあれば、フレームを送ります(追い越しはしない。フレーム間は 12 バイト)。ロスは始まりで 16 ビットの乱数と比べて決め、待ち行列の上限(s71)は「速度 × (遅延 + 待ち行列 ms) ÷ 8」バイト(最小 3,200 バイト、最大 128 MB)を超えたら新しいフレームを捨てます。全部 0 のときは DDR を通らない経路で、遅れは増えません。OFF にすると、たまっている分を時間と速度の制限なしで吐き出してから(128 MB でも約 1 秒)素通しに戻ります。DDR2 の初期調整が済むまでは常に素通しです。</li><li><b>DDR2(MIG、s74〜):</b> 基板メーカーの例(<code>FPGA\HVS_Project\5_ddr2</code>)の設定をもとに作り直したもの(<code>e1000/mig_ddr2.prj</code>)。ピン 73 本は <code>hvs_75t.xlsx</code> の DDR2 表と一致を確認。変えたのは 3 点: MIG 内蔵の XADC を外して私たちの温度を渡す(<code>device_temp_i</code>)、命令の順序を Strict に、モジュール名。400 MHz は 200 MHz の発振器から MMCM で作り、遅延回路の基準もメーカーと同じくこの 400 MHz を使います。MIG は初期調整が終わった時点の温度を基準に読み取りタイミングを追従させるので、正しい温度が届くまで MIG をリセットのままにしています(s78)。</li>
+      オプション: <code>-Interval</code>(秒、初期 1)、<code>-Duration</code>(秒、0 = Ctrl+C まで)、<code>-Out</code>(保存先、初期は <code>logs\nic_log_日付_時刻.csv</code>)。1 秒ごとだと 1 日で約 8 万 6 千行・約 17 MB(<code>-Mix</code> 付きで約 29 MB)。</li>
+    <li><b>パケットサイズとプロトコル(<code>e1000_fstats.v</code>):</b> 線の側の GMII で、フレームが終わるたびに長さ(FCS 込み)とイーサタイプ・IP のプロトコル番号を見て、6 段階のサイズと 7 種のプロトコルのカウンタ(32 ビット、グレイ符号)を進めます。</li>
+    <li><b>ネットワークエミュレーター(<code>e1000_impair_ddr.v</code> + <code>e1000_ddrq.v</code>):</b> 送信は MAC と SFP 切替の間、受信は SFP 切替と MAC の間の GMII に入ります。フレームはプリアンブルごと、32 バイト単位の「記録」にして DDR2 にためます。記録の先頭 8 バイトは見出し(フレーム長と、48 ビットの送り出し時刻 = 届いた時刻 + 遅延 + 0〜揺らぎの乱数)で、続けてフレームのバイトが並びます。見出しのある先頭の語はフレームが終わってから最後に書き、それを書いてから読み出し側に見せます(コミット)。DDR2 は方向ごとに 128 MB の輪(リング)で、125 MHz 側と DDR 側(100 MHz)の間は XPM の非同期 FIFO でつなぎます。読み出しは、コミットから 2.5〜5 µs たった語だけを先読みし、記録がまるごと出口の FIFO にそろって、送り出し時刻を過ぎ、速度制限のトークンがあれば、フレームを送ります(追い越しはしない。フレーム間は 12 バイト)。ロスは始まりで 16 ビットの乱数と比べて決め、待ち行列の上限は「速度 × (遅延 + 待ち行列 ms) ÷ 8」バイト(最小 3,200 バイト、最大 128 MB)を超えたら新しいフレームを捨てます。全部 0 のときは DDR を通らない経路で、遅れは増えません。OFF にすると、たまっている分を時間と速度の制限なしで吐き出してから(128 MB でも約 1 秒)素通しに戻ります。DDR2 の初期調整が済むまでは常に素通しです。</li><li><b>DDR2(MIG):</b> 基板メーカーの DDR2 の例の設定をもとに作り直したもの(<code>rtl/mig_ddr2.prj</code>)。ピン 73 本は基板メーカーのピン表と一致を確認。変えたのは 3 点: MIG 内蔵の XADC を外して私たちの温度を渡す(<code>device_temp_i</code>)、命令の順序を Strict に、モジュール名。400 MHz は 200 MHz の発振器から MMCM で作り、遅延回路の基準もメーカーと同じくこの 400 MHz を使います。MIG は初期調整が終わった時点の温度を基準に読み取りタイミングを追従させるので、正しい温度が届くまで MIG をリセットのままにしています。</li>
   </ul>
 </section>
 
@@ -542,20 +543,20 @@ powershell -ExecutionPolicy Bypass -File FPGA\oss\nic_log.ps1             # 1 �
     <li>約 2 秒後、PHY が I2C に応答したら LAN ケーブル診断を 1 回自動で実行します(LAN が約 7 秒切れますが、Windows の起動前に終わります)。履歴の記録もここから始まります。</li>
     <li>温度が読めた時点で DDR2 の MIG のリセットを解き、初期調整(数十 ms)が済むとエミュレーターが使えるようになります(ページの MEMORY が ready)。</li><li>PCS がモジュールとリンクを確立し、OS のドライバがリング・割り込みを設定して通信が始まります。</li>
   </ol>
-  <p>フラッシュへの書き込みは <code>mk_mcs_s80.tcl</code> でイメージを作り、<code>prog_flash_e1e_s80.tcl</code> で書き込みます(消去・書き込み・照合)。書き込んだ版は、次に PC の電源を入れ直したときに反映されます。試すだけなら <code>jtag_s80.tcl</code> で FPGA に直接載せ、Windows を再起動(シャットダウンではなく)します。</p>
+  <p>フラッシュへの書き込みは <code>scripts/mk_mcs.tcl</code> でイメージを作り、<code>scripts/prog_flash.tcl</code> で書き込みます(消去・書き込み・照合)。書き込んだ版は、次に PC の電源を入れ直したときに反映されます。試すだけなら <code>scripts/jtag.tcl</code> で FPGA に直接載せ、PC を再起動(シャットダウンではなく)します。</p>
 </section>
 
 <section id="debug" class="col">
   <h2><span class="no">15</span>デバッグ機能(残してある)</h2>
   <p>普段の確認は、UDP の状態読み出し(<code>udp_status.ps1</code>)で JTAG なしにできます。以下は JTAG(Vivado)から読むためのもので、普段の動作には影響しません。</p>
   <ul>
-    <li><b>VIO:</b> 入力 29 本、出力 4 本。MAC の各種カウンタ、リング・DMA の状態を読めます。MAC と SFP の設定も書き換えられます。読み出しは <code>e1e_mac.tcl</code> です。</li>
-    <li><b>イベントログ(<code>e1000_evlog</code>):</b> 1024 件、16 ns 刻みの時刻つきで、TDT 書き込み、MSI、送信開始・終了、受信開始などを記録します。<code>e1e_evlog.tcl</code> で記録を開始し、読み出します。</li>
-    <li><b>レジスタアクセス記録:</b> ドライバが BAR0 をどの順で読み書きしたかを記録します。<code>e1e_trace.tcl</code> で読みます。</li>
-    <li><b>送信キャプチャ(<code>tx_capture</code>):</b> 送ったフレームを 512 × 64 ビットの循環記録に残し、サービス局が IPv4 ヘッダの壊れた要求を見つけたら記録を止めます。<code>capdump.tcl</code> で読みます。</li>
-    <li><b>I2C のビットバン:</b> VIO から SFP の I2C を直接操作できます(<code>e1e_i2c.tcl</code>)。</li>
+    <li><b>VIO:</b> 入力 29 本、出力 4 本。MAC の各種カウンタ、リング・DMA の状態を読めます。MAC と SFP の設定も書き換えられます。読み出しは <code>scripts/debug/e1e_mac.tcl</code> です。</li>
+    <li><b>イベントログ(<code>e1000_evlog</code>):</b> 1024 件、16 ns 刻みの時刻つきで、TDT 書き込み、MSI、送信開始・終了、受信開始などを記録します。<code>scripts/debug/e1e_evlog.tcl</code> で記録を開始し、読み出します。</li>
+    <li><b>レジスタアクセス記録:</b> ドライバが BAR0 をどの順で読み書きしたかを記録します。<code>scripts/debug/e1e_trace.tcl</code> で読みます。</li>
+    <li><b>送信キャプチャ(<code>tx_capture</code>):</b> 送ったフレームを 512 × 64 ビットの循環記録に残し、サービス局が IPv4 ヘッダの壊れた要求を見つけたら記録を止めます。<code>scripts/debug/capdump.tcl</code> で読みます。</li>
+    <li><b>I2C のビットバン:</b> VIO から SFP の I2C を直接操作する回路も残っていますが、操作用のスクリプトはこのリポジトリに入れていません(下の注意)。</li>
   </ul>
-  <div class="note warn">s51 以降は FPGA 自身が毎秒 I2C を使うので、<code>e1e_i2c.tcl</code> を同時に使うと衝突してモジュールの設定が壊れます(s51 で一度起きました)。使うときは先に <code>mac_ctl</code> でケージを空の側に固定し、FPGA の I2C を外してください。復旧手順は 14_mac §6.26 にあります。モジュールを抜き差しすれば初期値に戻ります。</div>
+  <div class="note warn">FPGA 自身が毎秒 SFP の I2C を使うので、JTAG の VIO から I2C を直接操作すると衝突し、モジュール内 PHY の設定が壊れることがあります(開発中に一度起きました)。使うときは先に <code>mac_ctl</code> でケージを空の側に固定し、FPGA の I2C を外してください。モジュールを抜き差しすれば初期値に戻ります。</div>
 </section>
 
 <section id="perf">
@@ -563,13 +564,13 @@ powershell -ExecutionPolicy Bypass -File FPGA\oss\nic_log.ps1             # 1 �
   <div class="tbl"><table>
     <thead><tr><th>項目</th><th>結果</th><th>備考</th></tr></thead>
     <tbody>
-      <tr><td>速度テスト(fast.com)</td><td class="num">下り 750 / 上り 870 Mbit/s</td><td>レイテンシ 4 ms(負荷時も 4 ms)。上り 740 MB を送信。カード経由と確認(2026-11-27)</td></tr>
-      <tr><td>速度テスト(Google)</td><td class="num">下り 801.5 / 上り 630.1 Mbit/s</td><td>レイテンシ 4 ms。Wi-Fi の送受信量が 0 で、カード経由と確認(2026-11-27)</td></tr>
-      <tr><td>カード内エコー 60 KB × 4 個同時</td><td class="num">片方向 651 Mbit/s</td><td>DMA で運べる量の目安。s44 の 395 Mbit/s から 2 チャンネル化で伸びた</td></tr>
+      <tr><td>速度テスト(fast.com)</td><td class="num">下り 750 / 上り 870 Mbit/s</td><td>レイテンシ 4 ms(負荷時も 4 ms)。上り 740 MB を送信。カード経由と確認</td></tr>
+      <tr><td>速度テスト(Google)</td><td class="num">下り 801.5 / 上り 630.1 Mbit/s</td><td>レイテンシ 4 ms。カード経由と確認</td></tr>
+      <tr><td>カード内エコー 60 KB × 4 個同時</td><td class="num">片方向 651 Mbit/s</td><td>DMA で運べる量の目安</td></tr>
       <tr><td>エコー往復時間(中央値)</td><td class="num">16 B 33 µs / 1472 B 76 µs</td><td>16000 B は 257 µs</td></tr>
-      <tr><td>連続エコー 512 B</td><td><span class="pill ok">取りこぼし 0</span></td><td>75 秒で 1,365,952 回、IP ヘッダエラー 0(s49)</td></tr>
-      <tr><td>Ubuntu(e1000e、MSI)100 MB × 5</td><td><span class="pill ok">Tx タイムアウト 0</span></td><td>米国のサーバーから 2.2〜3.3 MB/s(往復遅延で頭打ち)、全部完走、エラー 0(s80、2026-11-28)。s79 では約 31 KB/s で 7〜90 秒ごとにリセット</td></tr>
-      <tr><td>Ubuntu 速度テスト(fast.com)</td><td class="num">下り 430 / 上り 770 Mbit/s</td><td>遅延 4 ms(負荷時も 4 ms)。国内ミラーから 6.6 GB × 2 は 158 / 168 Mbit/s。ping 3,000 回で損失 0、エラー 0(s80、2026-11-28)。下りが Windows より低い理由は未調査(割り込みの間引き ITR がないためか、時間帯の差)</td></tr>
+      <tr><td>連続エコー 512 B</td><td><span class="pill ok">取りこぼし 0</span></td><td>75 秒で 1,365,952 回、IP ヘッダエラー 0</td></tr>
+      <tr><td>Ubuntu(e1000e、MSI)100 MB × 5</td><td><span class="pill ok">Tx タイムアウト 0</span></td><td>米国のサーバーから 2.2〜3.3 MB/s(往復遅延で頭打ち)、全部完走、エラー 0</td></tr>
+      <tr><td>Ubuntu 速度テスト(fast.com)</td><td class="num">下り 430 / 上り 770 Mbit/s</td><td>遅延 4 ms(負荷時も 4 ms)。国内ミラーから 6.6 GB × 2 は 158 / 168 Mbit/s。ping 3,000 回で損失 0、エラー 0。下りが Windows より低い理由は未調査(割り込みの間引き ITR がないためか、時間帯の差)</td></tr>
       <tr><td>ルータへの ping</td><td class="num">0 ms</td><td>すべて 1 ms 未満。アイドル遅延なし</td></tr>
       <tr><td>エラー</td><td><span class="pill ok">0</span></td><td>DMA のエラー・タイムアウト、CRC 不良、受信リングのエラー</td></tr>
     </tbody>
@@ -579,7 +580,7 @@ powershell -ExecutionPolicy Bypass -File FPGA\oss\nic_log.ps1             # 1 �
 
 <section id="files">
   <h2><span class="no">17</span>ファイル</h2>
-  <p class="col">回路のソースは <code>Workspace\FPGA\oss\e1000\</code>、ビルドとツールのスクリプトは <code>Workspace\FPGA\oss\</code>、記録は <code>Workspace\BOARD_INFO\</code> にあります。</p>
+  <p class="col">回路は <code>rtl/</code>、制約は <code>constr/</code>、ビルド・書き込み・デバッグのスクリプトは <code>scripts/</code>、PC 側の道具は <code>tools/</code> にあります。PCIe の土台は <a href="https://github.com/regymm/pcie_7x">regymm/pcie_7x</a> を <code>third_party/pcie_7x</code> に置いて使い、<code>rtl/xip/</code> の 2 ファイルは Xilinx の IP の例から作ります(README)。</p>
   <div class="tbl"><table>
     <thead><tr><th>ファイル</th><th>中身</th></tr></thead>
     <tbody>
@@ -593,22 +594,22 @@ powershell -ExecutionPolicy Bypass -File FPGA\oss\nic_log.ps1             # 1 �
       <tr><td class="mono">e1000_txcdc.v</td><td>送信データの 62.5 → 125 MHz 乗り換え</td></tr>
       <tr><td class="mono">e1000_tso.v</td><td>TSO 分割</td></tr>
       <tr><td class="mono">e1000_csum.v</td><td>送信チェックサム</td></tr>
-      <tr><td class="mono">e1000_svc54.v</td><td>カード内サービス局(ARP、エコー、状態の返事、診断の起動)とウェブサーバ(TCP 80、ページと履歴)。旧版 <code>e1000_svc.v</code> は s53 まで</td></tr>
+      <tr><td class="mono">e1000_svc54.v</td><td>カード内サービス局(ARP、エコー、状態の返事、診断の起動)とウェブサーバ(TCP 80、ページと履歴)</td></tr>
       <tr><td class="mono">e1000_page.vh</td><td>ページと履歴の返事の ROM(<code>gen_page.ps1</code> が <code>http_page.html</code> から生成)</td></tr>
       <tr><td class="mono">e1000_sysmon.v</td><td>XADC(温度・電圧)の読み出し</td></tr>
       <tr><td class="mono">e1000_hist.v</td><td>2 秒ごとの履歴(2048 件)</td></tr>
       <tr><td class="mono">e1000_fstats.v</td><td>パケットサイズとプロトコルの統計(受信・送信に 1 つずつ)</td></tr>
-      <tr><td class="mono">e1000_impair_ddr.v</td><td>ネットワークエミュレーター(受信・送信に 1 つずつ。記録への詰め込み、遅延・揺らぎ・ロス・速度制限・待ち行列の上限、送り出し)。旧版 <code>e1000_impair.v</code>(128 KB のブロック RAM)は s73 まで</td></tr><tr><td class="mono">e1000_ddrq.v</td><td>エミュレーターの 2 方向ぶんの DDR2 キュー(非同期 FIFO、書き込みとコミット、先読み、MIG への調停)</td></tr><tr><td class="mono">e1000_crcchk.v</td><td>受信エミュレーターの入口・出口の FCS 検査(状態語 106)</td></tr><tr><td class="mono">mig_ddr2.prj / mac_clk_s74.xdc</td><td>MIG の設定(メーカー例を元に、XADC なし・Strict)と、DDR を加えたクロック群の制約</td></tr><tr><td class="mono">ddr2_vendor_test.tcl / ila_emu_capture.tcl</td><td>調査用: メーカー例で DDR2 を全力試験、壊れたフレームをロジックアナライザで捕まえる(s76 の版で使用)</td></tr>
+      <tr><td class="mono">e1000_impair_ddr.v</td><td>ネットワークエミュレーター(受信・送信に 1 つずつ。記録への詰め込み、遅延・揺らぎ・ロス・速度制限・待ち行列の上限、送り出し)</td></tr><tr><td class="mono">e1000_ddrq.v</td><td>エミュレーターの 2 方向ぶんの DDR2 キュー(非同期 FIFO、書き込みとコミット、先読み、MIG への調停)</td></tr><tr><td class="mono">e1000_crcchk.v</td><td>受信エミュレーターの入口・出口の FCS 検査(状態語 106)</td></tr><tr><td class="mono">mig_ddr2.prj / mac_clk_s74.xdc</td><td>MIG の設定(メーカー例を元に、XADC なし・Strict)と、DDR を加えたクロック群の制約</td></tr>
       <tr><td class="mono">e1000_sfpmgmt.v</td><td>SFP モジュールの I2C 管理とケーブル診断</td></tr>
       <tr><td class="mono">e1000_gmii_mac.v</td><td>MAC(CRC、フィルタ、受信 16 スロット、32 ビットのエラーカウンタ)</td></tr>
       <tr><td class="mono">e1000_evlog.v</td><td>時刻つきイベントログ</td></tr>
       <tr><td class="mono">pcie_xip.xdc / sfp.xdc / sfp_gt.xdc / cfg_flash_r22.xdc</td><td>PCIe のピン、SFP のピンと I2C、GTX の設定、フラッシュからの構成の設定(クロック群は上の <code>mac_clk_s74.xdc</code>)</td></tr>
-      <tr><td class="mono">build_e1e_s80.tcl</td><td>ビルド(合成〜ビットストリーム)</td></tr>
-      <tr><td class="mono">gen_page.ps1 / e1000\http_page.html</td><td>ウェブページの元と、ROM への変換</td></tr>
-      <tr><td class="mono">mk_mcs_s80.tcl / prog_flash_e1e_s80.tcl / jtag_s80.tcl</td><td>フラッシュ用イメージの作成と書き込み、JTAG での直接読み込み</td></tr>
-      <tr><td class="mono">nic_log.ps1</td><td>カードの値を一定間隔(初期 1 秒)で CSV に記録する</td></tr>
-      <tr><td class="mono">udp_status.ps1 / udp_cable.ps1 / svc_echo_test.ps1</td><td>状態の読み出し、モジュール情報とケーブル診断、エコー試験</td></tr>
-      <tr><td class="mono">BOARD_INFO\14_mac_20261112.md</td><td>MAC 以降の開発記録(§6.26 まで。s53 以降はこの仕様書の経緯欄)</td></tr>
+      <tr><td class="mono">scripts/build.tcl</td><td>ビルド(合成〜ビットストリーム)</td></tr>
+      <tr><td class="mono">scripts/gen_page.ps1 / rtl/http_page.html</td><td>ウェブページの元と、ROM への変換</td></tr>
+      <tr><td class="mono">scripts/mk_mcs.tcl / prog_flash.tcl / jtag.tcl</td><td>フラッシュ用イメージの作成と書き込み、JTAG での直接読み込み</td></tr>
+      <tr><td class="mono">tools/nic_log.ps1</td><td>カードの値を一定間隔(初期 1 秒)で CSV に記録する</td></tr>
+      <tr><td class="mono">tools/udp_status.ps1 / udp_cable.ps1 / svc_echo_test.ps1</td><td>状態の読み出し、モジュール情報とケーブル診断、エコー試験</td></tr><tr><td class="mono">tools/nic_watch.py</td><td>Linux 用: 状態語を 0.5 秒ごとに読んで送受信リングと割り込みを表示する</td></tr><tr><td class="mono">scripts/debug/*.tcl</td><td>JTAG のデバッグ(VIO、イベントログ、レジスタアクセス記録、送信キャプチャ、クロック差)</td></tr>
+      
     </tbody>
   </table></div>
 </section>
@@ -622,45 +623,29 @@ powershell -ExecutionPolicy Bypass -File FPGA\oss\nic_log.ps1             # 1 �
     <li>DMA の読み出し要求は 1 つずつです。送受信を同時に全力で流すと、片方向あたり約 650 Mbit/s になります(上りだけなら 870 Mbit/s を確認)。</li>
     <li>設定の書き換えは UDP からはできません(読み出しだけ)。書き換えは JTAG の VIO で行います。</li>
     <li>状態語の古いカウンタ(語 6〜25)の多くは 8 ビットで、255 で止まるか一周します。ページで使う通信量・パケット・エラーのカウンタは 32 ビット以上です。</li>
-    <li>ページは英語表示です(s61 で変更)。表示は <code>http_page.html</code> を直して作り直すと変えられます。</li>
+    <li>ページは英語表示です。表示は <code>http_page.html</code> を直して作り直すと変えられます。</li>
     <li>エミュレーターのバッファは各方向 128 MB です。1 Gbit/s で流し続けると約 1 秒ぶんなので、それより長い遅延を回線いっぱいの速さでかけると、あふれた分は捨てられます。待ち行列(QUEUE)を空欄にして低速の制限をかけると、128 MB まで待ってしまい遅れが何分にもなるので、QUEUE を入れることをすすめます。エミュレーターで捨てたフレームは ERROR RATE には入りません(回線の不良と区別するため)。エミュレーター欄の捨てた数で見ます。エミュレーターを ON にすると、遅延 0 でも数 µs とフレーム 1 つぶんの遅れが加わります(まるごと受け取ってから送るため)。</li>
     <li>エミュレーターの設定は電源を切るまで残ります。ページを閉じても動き続けます。</li>
     <li>プリセットはブラウザごとの保存なので、別の PC・ブラウザでは空です。ブラウザのサイトデータを消すと消えます。</li><li>FPGA の使用量は LUT 70%・ブロック RAM 48%(DDR 化でブロック RAM が空いた)ですが、スライスは 100% 埋まっているので、大きな機能を足す余地は小さくなっています。</li>
     <li>ケーブル診断の間(約 7 秒)はカードの LAN が切れます。</li>
     <li>受信チェックサム、MSI-X、VLAN の付け外し、ジャンボフレームは実装していません。</li>
     <li>RSS(複数キュー)は使えず、受信はキュー 0 だけです。</li>
-    <li>Linux(Ubuntu、e1000e)でも動きます(s80 から)。82574L の統計レジスタ(GPRC など)の多くは持っていないので、<code>ethtool -S</code> はほぼ 0 です。割り込みの間引き(ITR)も未実装で、通信量に応じて割り込みが毎秒 1,000 回以上出ます。</li>、ドライバが使わない 82574L の機能は持たせていません。</li>
+    <li>Linux(Ubuntu、e1000e)でも動きます。82574L の統計レジスタ(GPRC など)の多くは持っていないので、<code>ethtool -S</code> はほぼ 0 です。割り込みの間引き(ITR)も未実装で、通信量に応じて割り込みが毎秒 1,000 回以上出ます。</li>
+    <li>フラッシュ BAR や I/O BAR など、ドライバが使わない 82574L の機能は持たせていません。</li>
     <li>10 Gbit/s はこの基板では無理です(GTX の上限 6.6 Gb/s)。</li>
   </ul>
 </section>
 
 <section id="history" class="col">
-  <h2><span class="no">19</span>主な不具合の経緯</h2>
+  <h2><span class="no">19</span>設計上の注意</h2>
+  <p>同じ基板や、同じように市販 NIC を模倣する人がつまずきやすい点です。</p>
   <div class="tbl"><table>
-    <thead><tr><th>症状</th><th>原因と対処</th></tr></thead>
+    <thead><tr><th>点</th><th>内容と対処</th></tr></thead>
     <tbody>
-      <tr><td>古いドライバが読み込まれない</td><td>82540EM のドライバはメモリ整合性(HVCI)に通らなかったので、見せかけの型を 82574L に変えました。</td></tr>
-      <tr><td>ドライバが開始しない</td><td>PCIe からのデータのバイト順が逆でした。変換部の設定(DWISBE)を直しました(OSS コアの頃)。</td></tr>
-      <tr><td>送信フレームが相手に届かない</td><td>チェックサムのオフロードが使われていて欄が空でした。<code>tx_csum</code> を入れました。</td></tr>
-      <tr><td>送信のとりこぼし</td><td>MAC が満杯でも上流が出し続けていました。バックプレッシャを入れました(s31)。</td></tr>
-      <tr><td>アイドル遅延・TCP 再送</td><td>MAC の送信スロットの番号が書き込み側と読み出し側でずれていました。番号の決め方をそろえました(s37)。</td></tr>
-      <tr><td>上段ケージで使えない</td><td>下段にしか PCS をつないでいませんでした。上段用の PCS と自動切替を加えました(s38)。</td></tr>
-      <tr><td>x4 でつながらない</td><td>PERST# が届かず、L1 に入ると戻れませんでした。Xilinx 純正 IP、LTSSM を見る自前のリセット、ASPM の停止で Gen2 x4 になりました(s39)。</td></tr>
-      <tr><td>60 KB のエコーが失敗</td><td>送信リングが DMA を握り続け、受信リングが動けませんでした。合間で譲るようにしました(s43)。</td></tr>
-      <tr><td>送受信が伸びない</td><td>DMA が 1 度に 1 つの要求しか扱えませんでした。読み出しと書き込みを別チャンネルにして、エコーが 395 → 651 Mbit/s になりました(s45)。</td></tr>
-      <tr><td>まれな IP ヘッダ不正(数万回に 1 回)</td><td>2 本の送信リングの出力が混ざっていました。送信トークンを入れ(s48)、譲り合って止まる問題を直しました(s49)。</td></tr>
-      <tr><td>状態の返事でタイミング未達</td><td>返事の IP チェックサムを 1 クロックで計算していました。レジスタ 2 段に分けました(s50)。</td></tr>
-      <tr><td>ケーブル診断の結果が一部 0</td><td>完了待ちが 3 秒で短すぎました(実際は約 4 秒)。上限を 20 秒にしました(s52)。</td></tr>
-      <tr><td>温度が読めない(全部 0)</td><td>FPGA の起動直後に XADC へ出した最初の読み出しが失われ、返事を待ち続けていました。10 ms 待ってから始め、返事がなければやり直すようにしました(s53)。</td></tr>
-      <tr><td>SYN の返事で返事スロットが足りなくなる</td><td>返事の種類にかかわらずページと同じ数のスロットを確保していました。種類ごとの数にしました(s58 の開発中、シミュレーションで発見)。</td></tr>
-      <tr><td>PHY の受信エラーが 65535</td><td>起動時のケーブル診断のあと PHY がリセット中で I2C に応答せず、0xFFFF を足していました。応答のあった読み出しだけを足すようにしました(s62)。</td></tr>
-      <tr><td>累計通信量の受信と送信が逆</td><td>ページで、32 ビットカウンタの桁あふれ回数(状態語 55 の上位 = 送信、下位 = 受信)を逆の向きに足していました。4.29 GB を超えると表示が入れ替わっていたのを直しました(s63。受信 8.07 GB で確認)。</td></tr>
-      <tr><td>エミュレーターで出てくるフレームがつながる</td><td>フレームの始まりで長さを 0 に戻す処理と、最初のバイトを数える処理が同じクロックでぶつかり、長さが前のフレームから足され続けていました。始まりでは 1 から数えるようにしました(s64 の開発中、シミュレーションで発見)。</td></tr>
-      <tr><td>ページからの設定値がずれる</td><td>16 進の 1 桁を変換する関数が 5 ビット(4 ビット + 無効の印)を返していて、そのまま 5 ビットずつ詰めていました。4 ビットだけ使うようにしました(s64 の開発中、シミュレーションで発見)。</td></tr>
-      <tr><td>タイミング未達(s67)</td><td>サービス局の、IP ヘッダの壊れた要求を数えるデバッグ用カウンタの経路が 0.42 ns 足りませんでした。チェックサムの判定を 1 クロック前にレジスタに入れて直しました(s68)。</td></tr>
-<tr><td>タイミング未達(s70)</td><td>統計のリセットなどを足したら、ウェブサーバの経路が 0.067 ns 足りませんでした。チェックサムの和、ROM の読み出し、状態語の番号を 1 段ずつレジスタに入れて直しました。</td></tr><tr><td>低速の制限で ping が数秒に</td><td>128 kbit/s の制限中にダウンロードすると、128 KB のバッファが埋まって遅れが 7 秒以上に膨らみました。待ち行列の上限を入れ、ping は平均 732 ms → 97 ms になりました(s71)。</td></tr>
-<tr><td>s74 が配置できない(LUT 96%)</td><td>DDR2 の MIG が LUT を約 1 万個使い、さらにデバッグ用のレジスタアクセス記録(1K × 64 ビット)が、書き込み文が 2 つあったためブロック RAM ではなく約 4,100 個の LUT になっていました。書き込みを 1 つにまとめて直しました。</td></tr><tr><td>DDR 経由のフレームがまれに壊れる</td><td>遅延をかけてダウンロードすると約 0.5% のフレームが FCS 不良になり、TCP の速度が 1 Mbit/s 以下に落ちました。メーカー例の DDR2 試験は誤り 0、FIFO のあふれも 0 でした。s76 でロジックアナライザを入れて壊れたフレームを捕まえると、入口との違いは 1 ビットだけ(DQ18)。MIG は初期調整の終わりの温度を基準に読み取りタイミングを追従させますが、私たちの温度が届くのは起動から約 11 ms 後で、基準が 0 になっていました。そのため 54℃ を大きな温度上昇とみなしてタイミングをずらしていました。正しい温度が届くまで MIG をリセットのままにして直りました(s78。約 8 万フレームで誤り 0)。途中、遅延回路の基準を 200 MHz に「直した」版(s74〜s76)は、メーカー例どおりの 400 MHz に戻しています(s77)。</td></tr>
-<tr><td>Ubuntu で送信が止まる(Tx タイムアウト)</td><td>Linux の e1000e で、7〜90 秒ごとに「transmit queue 0 timed out」と出てアダプタがリセットされ、ダウンロードが約 31 KB/s しか出ませんでした。オフロードと IOMMU は無関係でした。カードは割り込み信号の立ち上がりで MSI を送りますが、82574 の自動マスク(IAME/IAM)を持っていませんでした。e1000e は割り込み処理で ICR を読むだけなので、ICR を読んだまさにそのクロックに新しい要因が来ると信号が下がらず、MSI が二度と出なくなっていました。Windows のドライバは自分で IMC/IMS を書くので起きませんでした。Ubuntu 側の調査で、e1000e をレベル割り込み(INTx)にすると直ることを確かめ、自動マスクを実装しました(s80)。100 MB のダウンロード 5 回で Tx タイムアウト 0、Windows も変わらず動作。</td></tr>
+      <tr><td>PERST# が FPGA に届かない</td><td>この基板では PC のリセット信号が FPGA に来ないので、PCIe IP を自分でリセットする必要があります。LTSSM が L0 から 100 ms 外れたら IP をリセットし、ASPM(L0s / L1)は止めています。これがないと、L1 に入ったまま戻れなかったり、x4 で安定しなかったりします。</td></tr>
+      <tr><td>見せかけの型の選び方</td><td>Windows 標準の 82540EM 用ドライバはメモリ整合性(HVCI)に通らず読み込まれません。HVCI を有効にしたまま使うため、82574L として見せています。</td></tr>
+      <tr><td>Linux の e1000e は割り込みの自動マスクが前提</td><td>e1000e は割り込み処理で ICR を読むだけで、IMS は触りません(CTRL_EXT.IAME と IAM による自動マスクに頼る)。MSI を割り込み信号の立ち上がりで送る作りで自動マスクがないと、ICR を読んだのと同じクロックに次の要因が来たとき信号が下がらず、MSI が二度と出なくなります。その結果、数秒〜数十秒ごとに「transmit queue 0 timed out」とリセットが起きます。Windows のドライバは自分で IMC / IMS を書くので、この問題は出ません。</td></tr>
+      <tr><td>MIG に外から温度を渡すとき</td><td>MIG の温度追従(TEMP_MON を外部入力にした場合)は、初期調整が終わった時点の温度を基準にします。そのときまだ温度が届いていない(0 のまま)と、MIG は大きな温度上昇とみなして読み取りタイミングをずらし、DDR2 の読み出しに 1 ビット単位の化けが出ます。正しい温度が届くまで MIG をリセットのままにしてください。</td></tr>
     </tbody>
   </table></div>
 </section>
